@@ -320,3 +320,31 @@ body.modo-ficha .page, body.modo-ficha .topbar-in { max-width: 1760px; }
 .ws-tabs a:hover { color: var(--ink); }
 .ws-ficha section.panel { scroll-margin-top: 110px; }
 @media (max-width: 1020px) { .ws { grid-template-columns: minmax(0, 1fr); } .ws-pdf { display: none; } }
+
+/* Brainstorm: mural de notas */
+.t-ideia { --acc: var(--mark); --acc-ink: var(--ink); }
+.t-rascunho { --acc: var(--muted); --acc-ink: var(--muted); }
+.t-titulo { --acc: var(--primary); --acc-ink: var(--primary); }
+.t-pergunta { --acc: var(--warn); --acc-ink: var(--warn); }
+.t-lembrete { --acc: var(--ok); --acc-ink: var(--ok); }
+.bs-novo { display: grid; gap: 10px; margin-bottom: 18px; }
+.bs-novo .chip[aria-pressed="true"] { background: var(--acc); border-color: var(--acc); color: var(--bg); }
+.bs-novo .chip.t-ideia[aria-pressed="true"] { color: var(--mark-ink); }
+.bs-novo textarea { min-height: 96px; font-size: 1rem; border-left: 4px solid var(--acc); }
+.bs-linha { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.bs-linha input { flex: 1 1 220px; }
+.bs-linha select { width: auto; max-width: 260px; }
+.bs-sec { font-size: .78rem; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); font-family: var(--f-body); font-weight: 600; margin: 18px 0 10px; }
+.mural { columns: 300px; column-gap: 14px; }
+.nota { break-inside: avoid; display: grid; gap: 8px; margin: 0 0 14px; padding: 12px 14px; background: var(--surface); border: 1px solid var(--line); border-top: 4px solid var(--acc); border-radius: var(--r); box-shadow: var(--shadow); }
+.nota.fixa { outline: 2px solid var(--acc); outline-offset: -1px; }
+.nota.arq { opacity: .72; }
+.nota header, .nota footer { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.nota-tipo { font-size: .72rem; font-weight: 700; text-transform: uppercase; letter-spacing: .07em; color: var(--acc-ink); }
+.nota-txt { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; font-size: .95rem; }
+.nota.t-titulo .nota-txt { font-family: var(--f-display); font-size: 1.25rem; line-height: 1.3; }
+.nota.t-pergunta .nota-txt::before { content: "? "; color: var(--warn); font-weight: 700; }
+.nota footer .btn.sm { padding: 3px 8px; }
+.icon-btn { border: 0; background: none; cursor: pointer; font-size: 1.05rem; line-height: 1; color: var(--muted); padding: 2px 4px; border-radius: 6px; }
+.icon-btn:hover { color: var(--ink); background: var(--surface-2); }
+.linkbtn { border: 0; background: none; padding: 0; color: var(--primary); font-size: .82rem; cursor: pointer; justify-self: start; }

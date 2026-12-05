@@ -78,7 +78,7 @@
   // --------------------------------------------------------------------------
   // Camada de dados
   // --------------------------------------------------------------------------
-  const TABELAS = ["disciplinas", "leituras", "citacoes", "tarefas", "materiais", "capitulos", "marcos", "reunioes", "blocos", "sessoes", "ideias"];
+  const TABELAS = ["disciplinas", "leituras", "citacoes", "tarefas", "materiais", "capitulos", "marcos", "reunioes", "blocos", "sessoes", "ideias", "notas"];
 
   function apiSupabase() {
     const sb = window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY, {
@@ -157,7 +157,7 @@
   TABELAS.forEach((t) => (S[t] = []));
   const UI = {
     leitStatus: "abertas", leitDest: "", leitQ: "",
-    citQ: "", citDest: "", ideiaQ: "", fichAba: "textos", fichStatus: "pendentes", fichQ: "", pdfOculto: false,
+    citQ: "", citDest: "", ideiaQ: "", fichAba: "textos", fichStatus: "pendentes", fichQ: "", pdfOculto: false, bsQ: "", bsTipo: "", bsNovoTipo: "ideia", bsDest: "", bsArq: false, bsAberta: null, bsRascunho: "",
     tarFiltro: "abertas", tarDest: "",
     menu: false, confirmar: null, salvoCampo: null,
   };
@@ -240,7 +240,7 @@
   // --------------------------------------------------------------------------
   // Rotas
   // --------------------------------------------------------------------------
-  const NAV = () => [["inicio", "Início"], ["disciplinas", "Disciplinas"], ["leituras", "Leituras"], ["fichamentos", "Fichamentos"], ["tarefas", "Tarefas"], ["dissertacao", TRAB()], ["rotina", "Rotina"]];
+  const NAV = () => [["inicio", "Início"], ["disciplinas", "Disciplinas"], ["leituras", "Leituras"], ["fichamentos", "Fichamentos"], ["brainstorm", "Brainstorm"], ["tarefas", "Tarefas"], ["dissertacao", TRAB()], ["rotina", "Rotina"]];
   function lerHash() {
     const h = decodeURIComponent((location.hash || "").replace(/^#/, ""));
     const [v, id] = h.split("/");
@@ -843,6 +843,78 @@
     alterar("leituras", id, { ficha: f }).then(() => setTimeout(() => { if (chave && UI.salvoCampo === id + chave) { UI.salvoCampo = null; const s = $(".saved"); if (s) s.remove(); } }, 2000));
   }
 
+  // ---------------------------- BRAINSTORM ----------------------------------
+  // Mural de notas soltas: ideias, rascunhos, títulos possíveis, perguntas e
+  // lembretes. Anota-se rápido; organiza-se depois (fixar, filtrar, arquivar).
+  const TIPOS_NOTA = [
+    ["ideia", "Ideia", "Um insight, uma hipótese, um caminho possível"],
+    ["rascunho", "Rascunho", "Um parágrafo, um esboço de argumento, um trecho para lapidar"],
+    ["titulo", "Título", "Um título possível para artigo, capítulo, seção ou a " + "pesquisa"],
+    ["pergunta", "Pergunta", "Uma dúvida, um problema de pesquisa, algo para levar à orientação"],
+    ["lembrete", "Lembrete", "Algo para não esquecer: um autor, um julgado, uma referência a buscar"],
+  ];
+  const nomeTipoNota = (k) => (TIPOS_NOTA.find((t) => t[0] === k) || TIPOS_NOTA[0])[1];
+  const LIMITE_NOTA = 420;
+
+  function cartaoNota(n) {
+    const aberta = UI.bsAberta === n.id, longo = String(n.texto || "").length > LIMITE_NOTA;
+    const txt = longo && !aberta ? String(n.texto).slice(0, LIMITE_NOTA).replace(/\s+\S*$/, "") + "…" : n.texto;
+    const dest = (n.disciplina_id || n.para_dissertacao) ? destTag(n) : "";
+    return '<article class="nota t-' + esc(n.tipo) + (n.fixada ? " fixa" : "") + (n.arquivada ? " arq" : "") + '">' +
+      '<header><span class="nota-tipo">' + esc(nomeTipoNota(n.tipo)) + "</span>" + (n.fixada ? '<span class="xs muted">fixada</span>' : "") + '<span style="flex:1"></span>' +
+        '<button class="icon-btn" data-act="fixarNota" data-id="' + esc(n.id) + '" title="' + (n.fixada ? "Desafixar" : "Fixar no topo") + '" aria-label="' + (n.fixada ? "Desafixar" : "Fixar no topo") + '">' + (n.fixada ? "★" : "☆") + "</button></header>" +
+      '<div class="nota-txt clickable" data-act="editar" data-t="notas" data-id="' + esc(n.id) + '" title="Clique para editar">' + esc(txt) + "</div>" +
+      (longo ? '<button class="linkbtn" data-act="abrirNota" data-id="' + esc(n.id) + '">' + (aberta ? "Mostrar menos" : "Ler tudo") + "</button>" : "") +
+      '<footer>' + dest + (n.tags ? '<span class="xs muted">' + esc(n.tags) + "</span>" : "") + '<span class="xs muted">' + esc(fmtD(String(n.updated_at || n.created_at || "").slice(0, 10))) + "</span>" +
+        '<span style="flex:1"></span>' +
+        '<button class="btn sm ghost" data-act="copiarNota" data-id="' + esc(n.id) + '" title="Copiar o texto">' + icon.copy + "</button>" +
+        (n.tipo === "lembrete" || n.tipo === "pergunta" ? '<button class="btn sm ghost" data-act="notaTarefa" data-id="' + esc(n.id) + '" title="Criar uma tarefa a partir desta nota">Virar tarefa</button>' : "") +
+        '<button class="btn sm ghost" data-act="arquivarNota" data-id="' + esc(n.id) + '">' + (n.arquivada ? "Desarquivar" : "Arquivar") + "</button>" +
+      "</footer></article>";
+  }
+
+  function vBrainstorm() {
+    const tipoNovo = TIPOS_NOTA.some((t) => t[0] === UI.bsNovoTipo) ? UI.bsNovoTipo : "ideia";
+    const dica = TIPOS_NOTA.find((t) => t[0] === tipoNovo)[2];
+    const q = UI.bsQ.trim().toLowerCase(), f = UI.bsTipo;
+    const vivas = S.notas.filter((n) => !!n.arquivada === !!UI.bsArq);
+    let ns = vivas.filter((n) => !f || n.tipo === f).filter((n) => !UI.bsDest || casaDestino(n, UI.bsDest));
+    if (q) ns = ns.filter((n) => [n.texto, n.tags, nomeTipoNota(n.tipo)].join(" ").toLowerCase().includes(q));
+    const ordem = (a, b) => String(b.updated_at || b.created_at).localeCompare(String(a.updated_at || a.created_at));
+    const fixas = ns.filter((n) => n.fixada).sort(ordem), demais = ns.filter((n) => !n.fixada).sort(ordem);
+    const cont = (k) => vivas.filter((n) => n.tipo === k).length;
+    const arqN = S.notas.filter((n) => n.arquivada).length;
+    return '<div class="head"><div><h1>Brainstorm</h1><p class="sub">Um lugar para despejar ideias soltas, rascunhos, títulos possíveis e perguntas. Anote rápido; organize depois.</p></div></div>' +
+      '<section class="panel bs-novo"><div class="chips" role="radiogroup" aria-label="Tipo da nota">' +
+        TIPOS_NOTA.map(([k, t]) => '<button class="chip t-' + k + '" data-act="filtro" data-k="bsNovoTipo" data-v="' + k + '" aria-pressed="' + (tipoNovo === k) + '">' + t + "</button>").join("") + "</div>" +
+        '<textarea id="bs-texto" class="t-' + tipoNovo + '" placeholder="' + esc(dica) + '" aria-label="Nova nota">' + esc(UI.bsRascunho || "") + "</textarea>" +
+        '<div class="bs-linha"><input type="text" id="bs-tags" placeholder="Temas (opcional): confiança, contratos" aria-label="Temas">' +
+          '<select id="bs-dest" aria-label="Para"><option value="">Para: nada específico</option>' + opcoesDestino("") + "</select>" +
+          '<span class="xs muted">Ctrl + Enter para anotar</span><button class="btn primary" data-act="novaNota">Anotar</button></div></section>' +
+      '<div class="toolbar"><div class="chips">' +
+        '<button class="chip" data-act="filtro" data-k="bsTipo" data-v="" aria-pressed="' + (!f) + '">Todas (' + vivas.length + ")</button>" +
+        TIPOS_NOTA.map(([k, t]) => '<button class="chip" data-act="filtro" data-k="bsTipo" data-v="' + k + '" aria-pressed="' + (f === k) + '">' + t + " (" + cont(k) + ")</button>").join("") +
+      "</div></div>" +
+      '<div class="toolbar"><input type="search" class="search" id="bs-q" data-input="bsQ" placeholder="Buscar nas notas" value="' + esc(UI.bsQ) + '">' +
+        '<select id="bs-fdest" data-change="bsDest" style="width:auto;max-width:260px"><option value="">Todas as disciplinas</option>' + opcoesDestino(UI.bsDest) + "</select>" +
+        '<button class="chip" data-act="alternarArq" aria-pressed="' + !!UI.bsArq + '">' + (UI.bsArq ? "Vendo arquivadas" : "Arquivadas (" + arqN + ")") + "</button></div>" +
+      (fixas.length ? '<h2 class="bs-sec">Fixadas</h2><div class="mural">' + fixas.map(cartaoNota).join("") + "</div>" : "") +
+      (demais.length ? (fixas.length ? '<h2 class="bs-sec">Outras</h2>' : "") + '<div class="mural">' + demais.map(cartaoNota).join("") + "</div>" : "") +
+      (!ns.length ? empty(S.notas.length ? (UI.bsArq ? "Nenhuma nota arquivada com esse filtro." : "Nenhuma nota com esse filtro.") : "Seu mural está vazio. Escreva a primeira ideia acima.") : "");
+  }
+
+  async function novaNota() {
+    const t = $("#bs-texto"), texto = t ? t.value.trim() : "";
+    if (!texto) { toast("Escreva a nota antes de anotar."); if (t) t.focus(); return; }
+    const dv = ($("#bs-dest") || {}).value || "";
+    const row = { tipo: TIPOS_NOTA.some((x) => x[0] === UI.bsNovoTipo) ? UI.bsNovoTipo : "ideia", texto, tags: (($("#bs-tags") || {}).value || "").trim() || null,
+      para_dissertacao: dv === "diss", disciplina_id: dv && dv !== "diss" ? dv : null, fixada: false, arquivada: false };
+    UI.bsRascunho = "";
+    const r = await criar("notas", row);
+    if (r) { toast("Anotado."); const n = $("#bs-texto"); if (n) n.focus(); }
+    else UI.bsRascunho = texto;
+  }
+
   // ---------------------------- TAREFAS -------------------------------------
   function ordemTarefas(a, b) {
     if (a.concluida !== b.concluida) return a.concluida ? 1 : -1;
@@ -966,7 +1038,7 @@
     return '<svg viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="Horas estudadas nas últimas 8 semanas">' + g + "</svg>";
   }
 
-  const VIEWS = { inicio: vInicio, disciplinas: vDisciplinas, disciplina: vDisciplina, leituras: vLeituras, leitura: vLeitura, citacoes: vCitacoes, ideias: vIdeias, fichamentos: vFichamentos, fichamento: vFichamento, tarefas: vTarefas, dissertacao: vDissertacao, rotina: vRotina };
+  const VIEWS = { inicio: vInicio, disciplinas: vDisciplinas, disciplina: vDisciplina, leituras: vLeituras, leitura: vLeitura, citacoes: vCitacoes, ideias: vIdeias, fichamentos: vFichamentos, fichamento: vFichamento, brainstorm: vBrainstorm, tarefas: vTarefas, dissertacao: vDissertacao, rotina: vRotina };
 
   // --------------------------------------------------------------------------
   // Pomodoro: foco, pausa curta e pausa longa.
@@ -1139,6 +1211,11 @@
     ideias: { n: "ideia", g: "a", campos: [
       ["texto", "Ideia", "textarea", { req: 1 }],
       ["tags", "Temas", "text", { ph: "confiança, boa-fé", dica: "Ajuda a achar ideias parecidas de textos diferentes." }]] },
+    notas: { n: "nota", g: "a", campos: [
+      ["tipo", "Tipo", "select", { opts: TIPOS_NOTA.map(([k, t]) => [k, t]) }],
+      ["texto", "Nota", "textarea", { req: 1 }],
+      [["destino", "Para", "destino"], ["tags", "Temas", "text", { ph: "confiança, contratos" }]],
+      [["fixada", "Fixada no topo", "check"], ["arquivada", "Arquivada", "check"]]] },
     capitulos: { n: "capítulo", g: "o", campos: [
       [["ordem", "Ordem", "number"], ["status", "Situação", "select", { opts: STATUS_CAP.map((s) => [s, s]) }]],
       ["titulo", "Título", "text", { req: 1 }],
@@ -1602,7 +1679,14 @@
     pedirConfirmacao: (el) => { UI.confirmar = el.dataset.id; render(); },
     excluirConfirmado: (el) => { UI.confirmar = null; excluir(el.dataset.t, el.dataset.id); },
     cor: (el) => { const w = el.parentElement; w.dataset.v = el.dataset.v; $$(".chip", w).forEach((c) => c.setAttribute("aria-pressed", String(c === el))); },
-    filtro: (el) => { UI[el.dataset.k] = el.dataset.v; render(); },
+    filtro: (el) => { if (el.dataset.k === "bsNovoTipo") { const t = $("#bs-texto"); if (t) UI.bsRascunho = t.value; } UI[el.dataset.k] = el.dataset.v; render(); if (el.dataset.k === "bsNovoTipo") { const t = $("#bs-texto"); if (t) t.focus(); } },
+    novaNota: () => novaNota(),
+    fixarNota: (el) => { const n = achar("notas", el.dataset.id); if (n) alterar("notas", n.id, { fixada: !n.fixada }); },
+    arquivarNota: async (el) => { const n = achar("notas", el.dataset.id); if (!n) return; await alterar("notas", n.id, { arquivada: !n.arquivada, fixada: n.arquivada ? n.fixada : false }); toast(n.arquivada ? "Nota arquivada. Veja em Arquivadas." : "Nota de volta ao mural."); },
+    alternarArq: () => { UI.bsArq = !UI.bsArq; render(); },
+    abrirNota: (el) => { UI.bsAberta = UI.bsAberta === el.dataset.id ? null : el.dataset.id; render(); },
+    copiarNota: (el) => { const n = achar("notas", el.dataset.id); if (n) copiar(n.texto, esc(n.texto).replace(/\n/g, "<br>"), "Nota copiada."); },
+    notaTarefa: (el) => { const n = achar("notas", el.dataset.id); if (!n) return; abrirForm("tarefas", null, { titulo: String(n.texto).split("\n")[0].slice(0, 140), notas: n.texto.length > 140 || n.texto.includes("\n") ? n.texto : null, disciplina_id: n.disciplina_id, para_dissertacao: n.para_dissertacao }); },
     depositar: (el) => abrirDeposito([], el.dataset.dest),
     escolherArquivos: () => escolherArquivos({ tipo: "deposito" }),
     processarDeposito: () => processarDeposito(),
@@ -1678,6 +1762,7 @@
     // filtros
     leitDest: (el) => { UI.leitDest = el.value; render(); },
     citDest: (el) => { UI.citDest = el.value; render(); },
+    bsDest: (el) => { UI.bsDest = el.value; render(); },
     tarDest: (el) => { UI.tarDest = el.value; render(); },
   };
 
@@ -1752,6 +1837,7 @@
 
   let buscaT;
   document.addEventListener("input", (e) => {
+    if (e.target.id === "bs-texto") { UI.bsRascunho = e.target.value; return; }
     const k = e.target.dataset && e.target.dataset.input; if (!k) return;
     UI[k] = e.target.value; clearTimeout(buscaT); buscaT = setTimeout(render, 160);
   });
@@ -1786,6 +1872,7 @@
   });
 
   document.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && e.target && (e.target.id === "bs-texto" || e.target.id === "bs-tags")) { e.preventDefault(); novaNota(); return; }
     if (e.key === "Escape" && $("#modal").innerHTML && !$("#form-perfil-obrig")) fecharModal();
     if (e.key === "Escape" && UI.menu) { UI.menu = false; render(); }
   });
@@ -1823,6 +1910,12 @@
       { id: uuid(), leitura_id: l4.id, pagina_pdf: 12, pagina: null, origem: "grifo", conferida: true, trecho: "Exemplo de citação longa importada de um grifo. Quando o trecho passa de três linhas, a ABNT pede recuo de 4 cm, fonte menor, espaço simples e nenhuma aspa, e é assim que o hub copia este trecho para colar no texto da dissertação, da tese ou do artigo, já com a chamada de autor, ano e página no fim.", comentario: null, created_at: new Date().toISOString() },
       { id: uuid(), leitura_id: l1.id, pagina: "15-16", origem: "manual", conferida: true, trecho: "Outro trecho de exemplo, que atravessa duas páginas.", comentario: null, created_at: new Date().toISOString() },
     ];
+    const notas = [
+      { id: uuid(), tipo: "titulo", texto: "Exemplo de título: Confiança e desenho contratual: uma leitura a partir da teoria geral do direito", tags: "dissertação", fixada: true, arquivada: false, disciplina_id: null, para_dissertacao: true, created_at: new Date().toISOString() },
+      { id: uuid(), tipo: "ideia", texto: "Exemplo de ideia solta: comparar o papel da confiança em contratos relacionais e em contratos de adesão.", tags: "confiança", fixada: false, arquivada: false, disciplina_id: null, para_dissertacao: false, created_at: new Date().toISOString() },
+      { id: uuid(), tipo: "pergunta", texto: "Exemplo de pergunta para a orientação: o recorte temporal da pesquisa precisa ser justificado no primeiro capítulo?", tags: null, fixada: false, arquivada: false, disciplina_id: null, para_dissertacao: true, created_at: new Date().toISOString() },
+      { id: uuid(), tipo: "rascunho", texto: "Exemplo de rascunho: um parágrafo inicial ainda sem forma final, escrito para não perder a linha de raciocínio. A ideia é voltar a ele depois, cortar o que sobra e encaixar na seção certa.", tags: null, fixada: false, arquivada: false, disciplina_id: null, para_dissertacao: false, created_at: new Date().toISOString() },
+    ];
     const ideias = [
       { id: uuid(), leitura_id: l4.id, texto: "Exemplo de ideia própria: o argumento do texto ajuda a sustentar a hipótese do capítulo 2.", citacoes: [citacoes[0].id], tags: "exemplo", created_at: new Date().toISOString() },
       { id: uuid(), leitura_id: null, texto: "Exemplo de ideia livre, que cruza mais de um texto.", citacoes: [], tags: null, created_at: new Date().toISOString() },
@@ -1847,7 +1940,7 @@
     return {
       profile: { full_name: "Pessoa de Exemplo", nivel: "mestrado", programa: "Programa de exemplo", creditos_necessarios: 24, meta_horas_semana: 15 },
       dissertacao: { titulo: "Tema de exemplo da dissertação", orientador: "Prof. Dr. Exemplo", linha: "Linha de pesquisa de exemplo", problema: "Pergunta de pesquisa de exemplo.", hipotese: "Hipótese de exemplo.", objetivo_geral: "Objetivo geral de exemplo.", objetivos_especificos: "1. Objetivo específico de exemplo\n2. Objetivo específico de exemplo", metodologia: "Metodologia de exemplo." },
-      disciplinas, leituras: [l1, l2, l3, l4, l5], citacoes, ideias, tarefas, materiais: [], capitulos, marcos, reunioes, blocos, sessoes,
+      disciplinas, leituras: [l1, l2, l3, l4, l5], citacoes, ideias, notas, tarefas, materiais: [], capitulos, marcos, reunioes, blocos, sessoes,
     };
   }
 
