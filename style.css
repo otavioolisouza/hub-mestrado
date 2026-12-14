@@ -112,7 +112,7 @@ a { color: var(--primary); }
 .panel-h { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
 .panel-h h2 { font-size: 1.15rem; }
 
-.metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 20px; }
+.metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 20px; }
 .metric { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .metric .big { font-family: var(--f-mono); font-size: 1.55rem; font-weight: 500; font-variant-numeric: tabular-nums; line-height: 1.1; }
 .metric .big small { font-size: .85rem; color: var(--muted); font-weight: 400; }
@@ -348,3 +348,4 @@ body.modo-ficha .page, body.modo-ficha .topbar-in { max-width: 1760px; }
 .icon-btn { border: 0; background: none; cursor: pointer; font-size: 1.05rem; line-height: 1; color: var(--muted); padding: 2px 4px; border-radius: 6px; }
 .icon-btn:hover { color: var(--ink); background: var(--surface-2); }
 .linkbtn { border: 0; background: none; padding: 0; color: var(--primary); font-size: .82rem; cursor: pointer; justify-self: start; }
+.metric.clickable:hover { border-color: var(--primary); }

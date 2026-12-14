@@ -78,7 +78,7 @@
   // --------------------------------------------------------------------------
   // Camada de dados
   // --------------------------------------------------------------------------
-  const TABELAS = ["disciplinas", "leituras", "citacoes", "tarefas", "materiais", "capitulos", "marcos", "reunioes", "blocos", "sessoes", "ideias", "notas"];
+  const TABELAS = ["disciplinas", "leituras", "citacoes", "tarefas", "materiais", "capitulos", "marcos", "reunioes", "blocos", "sessoes", "ideias", "notas", "paginas"];
 
   function apiSupabase() {
     const sb = window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY, {
@@ -138,7 +138,7 @@
       async atualizar(t, id, patch) { const r = db[t].find((x) => x.id === id); Object.assign(r, patch); return JSON.parse(JSON.stringify(r)); },
       async apagar(t, id) {
         db[t] = db[t].filter((x) => x.id !== id);
-        if (t === "leituras") { db.citacoes = db.citacoes.filter((c) => c.leitura_id !== id); db.ideias.forEach((i) => { if (i.leitura_id === id) i.leitura_id = null; }); }
+        if (t === "leituras") { db.citacoes = db.citacoes.filter((c) => c.leitura_id !== id); db.ideias.forEach((i) => { if (i.leitura_id === id) i.leitura_id = null; }); db.paginas.forEach((x) => { if (x.leitura_id === id) x.leitura_id = null; }); }
       },
       async salvarDissertacao(row) { db.dissertacao = Object.assign({}, db.dissertacao, row); return db.dissertacao; },
       async salvarPerfil(patch) { Object.assign(db.profile, patch); return db.profile; },
@@ -194,7 +194,7 @@
       if (row.arquivo_path) { try { await api.apagarArquivo(row.arquivo_path); } catch (e) { console.warn(e); } }
       if (t === "disciplinas") { await recarregar(); return; }
       S[t] = S[t].filter((x) => x.id !== id);
-      if (t === "leituras") { S.citacoes = S.citacoes.filter((c) => c.leitura_id !== id); S.ideias.forEach((i) => { if (i.leitura_id === id) i.leitura_id = null; }); }
+      if (t === "leituras") { S.citacoes = S.citacoes.filter((c) => c.leitura_id !== id); S.ideias.forEach((i) => { if (i.leitura_id === id) i.leitura_id = null; }); S.paginas.forEach((x) => { if (x.leitura_id === id) x.leitura_id = null; }); }
       if (t === "citacoes") S.ideias.forEach((i) => { if ((i.citacoes || []).includes(id)) i.citacoes = i.citacoes.filter((x) => x !== id); });
       render(); toast("Excluído.");
     } catch (e) { falha(e); }
@@ -224,6 +224,27 @@
   const proxAula = (d) => N.proximaAula(d, HOJE(), new Date());
   const minutosSemana = () => { const ini = N.inicioSemana(HOJE()); return S.sessoes.filter((s) => s.data >= ini).reduce((a, s) => a + (s.minutos || 0), 0); };
   const metaSemana = () => Number((S.profile || {}).meta_horas_semana) || 0;
+  // Páginas lidas: soma os registros entre a (inclusive) e b (exclusive).
+  const paginasEntre = (a, b) => S.paginas.filter((x) => x.data >= a && (!b || x.data < b)).reduce((s, x) => s + (Number(x.paginas) || 0), 0);
+  const paginasSemana = () => paginasEntre(N.inicioSemana(HOJE()));
+  const paginasHoje = () => paginasEntre(HOJE(), N.somarDias(HOJE(), 1));
+  const metaPaginas = () => Number((S.profile || {}).meta_paginas_semana) || 0;
+  // Avançar "Já li até a página" lança a diferença no registro do dia.
+  // Um registro automático por texto e por dia; voltar a página desconta só do dia de hoje.
+  async function registrarPaginas(lid, delta) {
+    if (!delta) return;
+    const hoje = HOJE();
+    const r = S.paginas.find((x) => x.leitura_id === lid && x.data === hoje && x.origem === "progresso");
+    if (delta > 0) {
+      if (r) await alterar("paginas", r.id, { paginas: (Number(r.paginas) || 0) + delta });
+      else await criar("paginas", { data: hoje, paginas: delta, leitura_id: lid, origem: "progresso" });
+      toast("+" + plural(delta, "página", "páginas") + " no registro de hoje (" + num(paginasHoje()) + " no dia).");
+    } else if (r) {
+      const n = (Number(r.paginas) || 0) + delta;
+      if (n > 0) await alterar("paginas", r.id, { paginas: n });
+      else { try { await api.apagar("paginas", r.id); S.paginas = S.paginas.filter((x) => x !== r); render(); } catch (e) { falha(e); } }
+    }
+  }
   const tarefasAbertas = () => S.tarefas.filter((t) => !t.concluida);
   function progressoDiss() {
     const w = S.capitulos.reduce((a, c) => a + (c.palavras || 0), 0);
@@ -354,9 +375,10 @@
       atrasT.map(linhaTarefa).join("") + "</div></div>" : "";
 
     return '<div class="head"><div><h1>' + saud + (nome ? ", " + esc(nome) : "") + '</h1><p class="sub">' + esc(new Date().toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" })) + " · " + esc([nivelTxt, (S.profile || {}).programa].filter(Boolean).join(", ")) + "</p></div>" +
-      '<div class="actions"><button class="btn" data-act="novo" data-t="tarefas">+ Tarefa</button><button class="btn" data-act="novo" data-t="sessoes">+ Sessão de estudo</button></div></div>' +
+      '<div class="actions"><button class="btn" data-act="novo" data-t="tarefas">+ Tarefa</button><button class="btn" data-act="novo" data-t="sessoes">+ Sessão de estudo</button><button class="btn" data-act="novo" data-t="paginas">+ Páginas lidas</button></div></div>' +
       '<div class="metrics">' +
         '<div class="metric"><span class="label">Estudo na semana</span><span class="big">' + fmtH(wm) + " <small>de " + metaSemana() + "h</small></span>" + bar(wm, meta, wm >= meta && meta ? "ok" : "") + "</div>" +
+        metricaPaginas() +
         '<div class="metric"><span class="label">Leitura dos próximos 7 dias</span><span class="big">' + num(pagRest) + ' <small>páginas</small></span><span class="small muted">' + (pagDia ? "cerca de <b>" + num(pagDia) + "</b> por dia para cumprir os prazos" : "nenhuma leitura com prazo") + "</span></div>" +
         '<div class="metric"><span class="label">Tarefas abertas</span><span class="big">' + abertas.length + '</span><span class="small" style="color:' + (atrasT.length ? "var(--danger)" : "var(--muted)") + '">' + (atrasT.length ? plural(atrasT.length, "atrasada", "atrasadas") : "nenhuma atrasada") + "</span></div>" +
         '<div class="metric"><span class="label">' + TRAB() + '</span><span class="big">' + dp.p + "<small>%</small></span>" + bar(dp.w, dp.m) + '<span class="small muted">' + (pm ? esc(pm.titulo) + " " + rel(pm.data) : "sem marco futuro") + "</span></div>" +
@@ -697,6 +719,8 @@
           '<div class="two"><div class="f"><label for="pg-lidas">Já li até a página</label><input type="number" min="0" id="pg-lidas" data-pagina="' + esc(l.id) + '" value="' + (l.paginas_lidas || 0) + '"></div>' +
           '<div class="f"><label for="pg-total">De um total de</label><input type="number" min="0" id="pg-total" data-total="' + esc(l.id) + '" value="' + (l.paginas_total || "") + '" placeholder="páginas"></div></div>' +
           '<div style="margin:12px 0">' + bar(l.paginas_lidas, l.paginas_total, lida(l) ? "ok" : "") + "</div>" +
+          (() => { const hj = S.paginas.filter((x) => x.leitura_id === l.id && x.data === HOJE()).reduce((a, x) => a + (Number(x.paginas) || 0), 0), tt = S.paginas.filter((x) => x.leitura_id === l.id).reduce((a, x) => a + (Number(x.paginas) || 0), 0);
+            return '<p class="hint" style="margin:-4px 0 12px">' + (hj ? "Hoje: <b>" + plural(hj, "página", "páginas") + "</b> deste texto. " : "") + (tt ? "No total, " + plural(tt, "página registrada", "páginas registradas") + ". " : "") + "Cada avanço aqui entra sozinho no registro de páginas lidas do dia.</p>"; })() +
           '<div class="f"><label for="pg-prazo">Ler até</label><input type="date" id="pg-prazo" data-prazo="' + esc(l.id) + '" value="' + esc(l.prazo || "") + '"></div>' +
           (l.disciplina_id && disc(l.disciplina_id) && proxAula(disc(l.disciplina_id)) && l.prazo !== proxAula(disc(l.disciplina_id)) ? '<button class="btn sm ghost" style="margin-top:6px" data-act="prazoProxAula" data-id="' + esc(l.id) + '">Usar a próxima aula (' + esc(fmtD(proxAula(disc(l.disciplina_id)))) + ")</button>" : "") +
           (r.porDia ? '<div class="pace" style="margin-top:12px"><span class="big">' + r.porDia + '</span><span class="small">páginas por dia para terminar ' + (r.dias > 0 ? "até " + esc(fmtDia(l.prazo)) + " (" + plural(r.dias, "dia", "dias") + ")" : "hoje") + "</span></div>" : "") +
@@ -1010,32 +1034,61 @@
     const horas = semanas.map((w) => { const f = N.somarDias(w, 7); return S.sessoes.filter((s) => s.data >= w && s.data < f).reduce((a, s) => a + s.minutos, 0) / 60; });
     const porDia = DIAS.map((_, i) => { const d = N.somarDias(ini0, i); return S.sessoes.filter((s) => s.data === d).reduce((a, s) => a + s.minutos, 0); });
     const tot = porDia.reduce((a, b) => a + b, 0), maxDia = Math.max(...porDia, 1);
+    const pags = semanas.map((w) => paginasEntre(w, N.somarDias(w, 7)));
+    const pagDia = DIAS.map((_, i) => paginasEntre(N.somarDias(ini0, i), N.somarDias(ini0, i + 1)));
+    const totPag = pagDia.reduce((a, b) => a + b, 0), mp = metaPaginas();
+    // Médias das 7 semanas fechadas (a semana corrente ainda está em curso).
+    const ini8 = semanas[0], fechadas = pags.slice(0, -1);
+    const mediaSem = Math.round(fechadas.reduce((a, b) => a + b, 0) / fechadas.length);
+    const min8 = S.sessoes.filter((s) => s.data >= ini8).reduce((a, s) => a + (s.minutos || 0), 0), pag8 = paginasEntre(ini8);
+    const pph = min8 >= 30 ? Math.round(pag8 / (min8 / 60)) : 0;
+    const diasLeit = new Set(S.paginas.filter((x) => x.data >= ini8 && x.paginas > 0).map((x) => x.data)).size;
     const recentes = S.sessoes.slice().sort((a, b) => String(b.data).localeCompare(a.data) || String(b.created_at).localeCompare(a.created_at)).slice(0, 12);
-    return '<div class="head"><div><h1>Rotina</h1><p class="sub">Semana-modelo de estudo e horas efetivamente estudadas.</p></div>' +
-      '<div class="actions"><button class="btn" data-act="editarMeta">Meta: ' + metaSemana() + 'h por semana</button><button class="btn primary" data-act="novo" data-t="sessoes">+ Registrar sessão</button></div></div>' +
+    const regs = S.paginas.slice().sort((a, b) => String(b.data).localeCompare(a.data) || String(b.created_at).localeCompare(a.created_at)).slice(0, 12);
+    const linhaReg = (x) => { const l = x.leitura_id ? achar("leituras", x.leitura_id) : null;
+      return '<div class="row clickable" data-act="editar" data-t="paginas" data-id="' + esc(x.id) + '"><span class="mono small muted" style="width:64px">' + esc(fmtD(x.data)) + '</span><span class="mono small" style="width:60px">' + num(x.paginas) + ' p.</span><div class="grow"><div class="t small">' + esc(l ? l.titulo : x.nota || "Leitura fora do hub") + '</div>' +
+        '<div class="s">' + (x.origem === "progresso" ? "<span>automático, pelo progresso da leitura</span>" : "<span>lançado à mão</span>") + (l && x.nota ? "<span>" + esc(x.nota) + "</span>" : "") + "</div></div></div>"; };
+    return '<div class="head"><div><h1>Rotina</h1><p class="sub">Semana-modelo, horas estudadas e páginas lidas.</p></div>' +
+      '<div class="actions"><button class="btn" data-act="editarMeta">Metas: ' + metaSemana() + "h" + (mp ? " e " + num(mp) + " p." : "") + ' por semana</button><button class="btn" data-act="novo" data-t="paginas">+ Páginas lidas</button><button class="btn primary" data-act="novo" data-t="sessoes">+ Registrar sessão</button></div></div>' +
       '<div class="stack"><section><div class="panel-h"><h2>Semana-modelo</h2><span class="hint">As aulas entram sozinhas, a partir do horário de cada disciplina.</span></div>' + semana + "</section>" +
+      '<div class="metrics">' +
+        '<div class="metric"><span class="label">Páginas nesta semana</span><span class="big">' + num(totPag) + " <small>" + (mp ? "de " + num(mp) : "páginas") + "</small></span>" + (mp ? bar(totPag, mp, totPag >= mp ? "ok" : "") : '<button class="linkbtn small" data-act="editarMeta">definir meta de páginas</button>') + "</div>" +
+        '<div class="metric"><span class="label">Média semanal</span><span class="big">' + num(mediaSem) + ' <small>páginas</small></span><span class="small muted">nas 7 semanas anteriores</span></div>' +
+        '<div class="metric"><span class="label">Páginas por hora de estudo</span><span class="big">' + (pph ? num(pph) : "–") + '</span><span class="small muted">' + (pph ? "nas últimas 8 semanas" : "ainda sem dados suficientes") + "</span></div>" +
+        '<div class="metric"><span class="label">Dias com leitura</span><span class="big">' + diasLeit + ' <small>de 56</small></span><span class="small muted">nas últimas 8 semanas</span></div>' +
+      "</div>" +
       '<div class="cols-even"><section class="panel chart"><div class="panel-h"><h2>Horas por semana</h2><span class="hint">linha tracejada: meta</span></div>' + graficoSemanas(semanas, horas, metaSemana()) + "</section>" +
-        '<section class="panel"><div class="panel-h"><h2>Esta semana, dia a dia</h2><span class="mono small">' + fmtH(tot) + " de " + metaSemana() + "h</span></div>" +
-          '<div class="list">' + porDia.map((m, i) => '<div class="row"><span style="width:76px;text-transform:capitalize' + (i === ti ? ';font-weight:600;color:var(--primary)' : '') + '">' + DIAS[i] + '</span><div class="grow">' + bar(m, maxDia, i === ti ? "" : "ok") + '</div><span class="mono small" style="width:56px;text-align:right">' + (m ? fmtH(m) : "0") + "</span></div>").join("") + "</div></section></div>" +
+        '<section class="panel chart"><div class="panel-h"><h2>Páginas por semana</h2><span class="hint">' + (mp ? "linha tracejada: meta" : "sem meta definida") + "</span></div>" + graficoSemanas(semanas, pags, mp, "p") + "</section></div>" +
+      '<div class="cols-even"><section class="panel"><div class="panel-h"><h2>Esta semana, dia a dia</h2><span class="mono small">' + fmtH(tot) + " de " + metaSemana() + "h · " + num(totPag) + " p.</span></div>" +
+          '<div class="list">' + porDia.map((m, i) => '<div class="row"><span style="width:76px;text-transform:capitalize' + (i === ti ? ';font-weight:600;color:var(--primary)' : '') + '">' + DIAS[i] + '</span><div class="grow">' + bar(m, maxDia, i === ti ? "" : "ok") + '</div><span class="mono small" style="width:56px;text-align:right">' + (m ? fmtH(m) : "0") + '</span><span class="mono small" style="width:56px;text-align:right" title="páginas lidas">' + (pagDia[i] ? num(pagDia[i]) + " p." : "–") + "</span></div>").join("") + "</div></section>" +
+        '<section class="panel"><div class="panel-h"><h2>Páginas registradas</h2><span class="hint">clique para corrigir</span></div>' +
+          (regs.length ? '<div class="list">' + regs.map(linhaReg).join("") + "</div>" : empty("Nenhuma página registrada. Ao atualizar “Já li até a página” numa leitura, a diferença entra aqui sozinha.")) + "</section></div>" +
       '<section class="panel"><div class="panel-h"><h2>Sessões recentes</h2></div>' +
         (recentes.length ? '<div class="list">' + recentes.map((s) => { return '<div class="row clickable" data-act="editar" data-t="sessoes" data-id="' + esc(s.id) + '"><span class="mono small muted" style="width:64px">' + esc(fmtD(s.data)) + '</span><span class="mono small" style="width:60px">' + fmtH(s.minutos) + '</span><div class="grow"><div class="s">' + (s.nota ? "<span>" + esc(s.nota) + "</span>" : "") + "</div></div></div>"; }).join("") + "</div>" : empty("Nenhuma sessão registrada.")) + "</section></div>";
   }
-  function graficoSemanas(semanas, vals, meta) {
+  function metricaPaginas() {
+    const pw = paginasSemana(), mp = metaPaginas(), ph = paginasHoje();
+    return '<div class="metric clickable" data-act="nav" data-v="rotina"><span class="label">Páginas lidas na semana</span><span class="big">' + num(pw) + " <small>" + (mp ? "de " + num(mp) : "páginas") + "</small></span>" +
+      (mp ? bar(pw, mp, pw >= mp ? "ok" : "") : "") + '<span class="small muted">hoje: <b>' + num(ph) + "</b>" + (mp ? "" : " · sem meta definida") + "</span></div>";
+  }
+  function graficoSemanas(semanas, vals, meta, un) {
+    un = un || "h";
     const W = 560, H = 210, L = 36, R = 10, T = 16, B = 28;
-    const topo = Math.max(5, Math.ceil(Math.max(meta, ...vals, 1) / 5) * 5);
+    const passo = un === "h" ? 5 : 50;
+    const topo = Math.max(passo, Math.ceil(Math.max(meta, ...vals, 1) / passo) * passo);
     const y = (v) => T + (H - T - B) * (1 - v / topo);
     const bw = (W - L - R) / semanas.length;
     let g = "";
-    [0, topo / 2, topo].forEach((v) => { g += '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + y(v) + '" y2="' + y(v) + '" stroke="var(--line)"/><text x="' + (L - 6) + '" y="' + (y(v) + 4) + '" text-anchor="end">' + v + "h</text>"; });
+    [0, topo / 2, topo].forEach((v) => { g += '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + y(v) + '" y2="' + y(v) + '" stroke="var(--line)"/><text x="' + (L - 6) + '" y="' + (y(v) + 4) + '" text-anchor="end">' + v + un + "</text>"; });
     semanas.forEach((w, i) => {
       const v = vals[i], x = L + i * bw + bw * 0.18, larg = bw * 0.64, atual = i === semanas.length - 1;
-      g += '<rect x="' + x + '" y="' + y(v) + '" width="' + larg + '" height="' + Math.max(0, y(0) - y(v)) + '" rx="3" fill="' + (atual ? "var(--primary)" : "var(--muted)") + '" fill-opacity="' + (atual ? 1 : 0.4) + '"><title>' + v.toFixed(1).replace(".", ",") + "h</title></rect>";
+      g += '<rect x="' + x + '" y="' + y(v) + '" width="' + larg + '" height="' + Math.max(0, y(0) - y(v)) + '" rx="3" fill="' + (atual ? "var(--primary)" : "var(--muted)") + '" fill-opacity="' + (atual ? 1 : 0.4) + '"><title>' + (un === "h" ? v.toFixed(1).replace(".", ",") + "h" : num(v) + " páginas") + "</title></rect>";
       if (v > 0) g += '<text x="' + (x + larg / 2) + '" y="' + (y(v) - 5) + '" text-anchor="middle" style="fill:var(--ink)">' + (Math.round(v * 10) / 10).toString().replace(".", ",") + "</text>";
       const dt = N.parse(w);
       g += '<text x="' + (x + larg / 2) + '" y="' + (H - 8) + '" text-anchor="middle">' + N.pad(dt.getDate()) + "/" + N.pad(dt.getMonth() + 1) + "</text>";
     });
     if (meta > 0) g += '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + y(meta) + '" y2="' + y(meta) + '" stroke="var(--primary)" stroke-dasharray="5 4" stroke-width="1.5"/>';
-    return '<svg viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="Horas estudadas nas últimas 8 semanas">' + g + "</svg>";
+    return '<svg viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="' + (un === "h" ? "Horas estudadas" : "Páginas lidas") + ' nas últimas 8 semanas">' + g + "</svg>";
   }
 
   const VIEWS = { inicio: vInicio, disciplinas: vDisciplinas, disciplina: vDisciplina, leituras: vLeituras, leitura: vLeitura, citacoes: vCitacoes, ideias: vIdeias, fichamentos: vFichamentos, fichamento: vFichamento, brainstorm: vBrainstorm, tarefas: vTarefas, dissertacao: vDissertacao, rotina: vRotina };
@@ -1234,6 +1287,10 @@
       [["dia_semana", "Dia", "select", { opts: DIAS.map((d, i) => [String(i), d.charAt(0).toUpperCase() + d.slice(1)]) }], ["inicio", "Início", "time", { req: 1 }], ["fim", "Fim", "time", { req: 1 }]],
       ["atividade", "Atividade", "text", { req: 1, ph: "Leitura, escrita, revisão…" }],
       ["destino", "Para", "destino"]] },
+    paginas: { n: "registro de páginas lidas", g: "o", campos: [
+      [["data", "Data", "date", { req: 1 }], ["paginas", "Páginas lidas", "number", { req: 1 }]],
+      ["leitura_id", "Texto", "leitura", { dica: "As leituras do hub entram sozinhas quando você atualiza “Já li até a página”. Lance aqui o que fica de fora: livro físico, releitura, texto que não está no hub." }],
+      ["nota", "Observação", "text", { ph: "Ex.: capítulo 3 do livro físico" }]] },
     sessoes: { n: "sessão de estudo", g: "a", campos: [
       [["data", "Data", "date", { req: 1 }], ["minutos", "Minutos", "number", { req: 1 }]],
       ["nota", "O que foi feito", "text"]] },
@@ -1251,6 +1308,7 @@
     if (tipo === "textarea") inp = '<textarea id="' + id + '"' + req + ph + ">" + esc(v ?? "") + "</textarea>";
     else if (tipo === "select") inp = '<select id="' + id + '">' + o.opts.map(([val, l]) => '<option value="' + esc(val) + '"' + (String(v ?? "") === String(val) ? " selected" : "") + ">" + esc(l) + "</option>").join("") + "</select>";
     else if (tipo === "destino") inp = '<select id="' + id + '"><option value="">Nenhum</option>' + opcoesDestino(v) + "</select>";
+    else if (tipo === "leitura") inp = '<select id="' + id + '"><option value="">Fora do hub (livro físico, outro texto)</option>' + S.leituras.slice().sort((a, b) => String(a.titulo).localeCompare(b.titulo)).map((l) => '<option value="' + esc(l.id) + '"' + (v === l.id ? " selected" : "") + ">" + esc(String(l.titulo || "").slice(0, 90)) + "</option>").join("") + "</select>";
     else if (tipo === "check") return '<div class="f chk"><input type="checkbox" id="' + id + '"' + (v ? " checked" : "") + '><label for="' + id + '">' + esc(rot) + "</label></div>";
     else if (tipo === "cor") { const c = v || PALETA[S.disciplinas.length % PALETA.length]; inp = '<div class="chips" id="' + id + '" data-v="' + esc(c) + '">' + PALETA.map((p) => '<button type="button" class="chip" data-act="cor" data-v="' + p + '" aria-pressed="' + (c === p) + '" aria-label="Cor ' + p + '" style="width:30px;height:30px;padding:0;background:' + p + ";border-color:" + p + '"></button>').join("") + "</div>"; }
     else if (tipo === "time") inp = '<input type="time" id="' + id + '"' + req + ' value="' + esc(hm(v)) + '">';
@@ -1290,6 +1348,8 @@
       });
       if (pre) ["leitura_id"].forEach((k) => { if (pre[k] && !atual) row[k] = pre[k]; });
       if (t === "citacoes" && atual && (row.pagina || null) !== (atual.pagina || null)) row.conferida = true;
+      if (t === "paginas" && !(row.paginas > 0)) { toast("Informe quantas páginas foram lidas."); return; }
+      if (t === "paginas" && row.paginas) row.paginas = Math.round(row.paginas);
       if (t === "tarefas") row.concluida_em = row.concluida ? (atual && atual.concluida_em) || HOJE() : null;
       if (t === "leituras") {
         if (row.paginas_total && (atual ? atual.paginas_lidas : 0) > row.paginas_total) row.paginas_lidas = row.paginas_total;
@@ -1328,6 +1388,7 @@
       campoHTML("pf-programa", "Programa e instituição", "text", { ph: "PPGD/UFPR" }, p.programa || "") + "</div>" +
       (obrigatorio ? "" : '<div class="two">' + campoHTML("pf-creditos", "Créditos exigidos pelo programa", "number", {}, p.creditos_necessarios) +
         campoHTML("pf-meta", "Meta de horas de estudo por semana", "number", { req: 1 }, metaSemana()) + "</div>" +
+        '<div class="two">' + campoHTML("pf-metapag", "Meta de páginas lidas por semana", "number", { ph: "Ex.: 250", dica: "Deixe em branco para não usar meta." }, metaPaginas() || "") + "<div></div></div>" +
         '<p class="hint">O curso muda os nomes no hub (Dissertação ou Tese) e as sugestões de requisitos. Os créditos exigidos estão no regimento do seu programa.</p>') +
       '<div class="actions"><span class="sp"></span>' + (obrigatorio ? "" : '<button type="button" class="btn ghost" data-act="fecharModal">Cancelar</button>') + '<button class="btn primary">' + (obrigatorio ? "Começar" : "Salvar") + "</button></div></form>");
     const f = $(obrigatorio ? "#form-perfil-obrig" : "#form-perfil");
@@ -1342,6 +1403,7 @@
         const c = $("#fm-pf-creditos").value;
         patch.creditos_necessarios = c === "" ? null : Math.max(0, Math.round(Number(c)));
         patch.meta_horas_semana = Math.max(0, Number($("#fm-pf-meta").value) || 0);
+        const mpg = $("#fm-pf-metapag").value; patch.meta_paginas_semana = mpg === "" ? null : Math.max(0, Math.round(Number(mpg)));
       }
       if (!nomeValido(patch.full_name)) { toast("Escreva seu nome, sem o e-mail."); return; }
       try {
@@ -1662,7 +1724,7 @@
       if (el.dataset.dest) pre.destino = el.dataset.dest;
       if (el.dataset.dia != null) pre.dia_semana = el.dataset.dia;
       if (el.dataset.t === "sessoes") { pre.data = HOJE(); pre.minutos = null; }
-      if (el.dataset.t === "reunioes") pre.data = HOJE();
+      if (el.dataset.t === "reunioes" || el.dataset.t === "paginas") pre.data = HOJE();
       if (el.dataset.t === "capitulos") pre.ordem = S.capitulos.length + 1;
       if (el.dataset.t === "leituras" && pre.destino && pre.destino !== "diss" && disc(pre.destino)) pre.prazo = proxAula(disc(pre.destino));
       abrirForm(el.dataset.t, null, pre);
@@ -1788,7 +1850,9 @@
     if (el.dataset.total) {
       const l = achar("leituras", el.dataset.total); const t = el.value === "" ? null : Math.max(0, Number(el.value));
       const patch = { paginas_total: t }; if (t && l.paginas_lidas > t) patch.paginas_lidas = t;
-      return alterar("leituras", l.id, patch);
+      const delta = patch.paginas_lidas != null ? patch.paginas_lidas - (Number(l.paginas_lidas) || 0) : 0;
+      const r = alterar("leituras", l.id, patch); if (delta) registrarPaginas(l.id, delta);
+      return r;
     }
     if (el.dataset.pagina) {
       // Situação automática: começou a ler -> Lendo; chegou ao fim -> Lido.
@@ -1797,8 +1861,9 @@
       const patch = { paginas_lidas: p };
       if (p > 0 && l.status === "A ler") patch.status = "Lendo";
       if (l.paginas_total && p >= l.paginas_total && (l.status === "A ler" || l.status === "Lendo")) patch.status = "Lido";
-      if (patch.status === "Lido") toast("Leitura concluída. Que tal fechar o fichamento?");
-      return alterar("leituras", l.id, patch);
+      const delta = p - (Number(l.paginas_lidas) || 0);
+      const r = alterar("leituras", l.id, patch);
+      return registrarPaginas(l.id, delta).then(() => { if (patch.status === "Lido") toast("Leitura concluída. Que tal fechar o fichamento?"); return r; });
     }
     if (el.dataset.salvarLeitura) {
       const k = el.dataset.salvarLeitura, id = rota.id, v = el.value.trim() || null;
@@ -1937,10 +2002,12 @@
       .map(([dia, i, f, a, dest]) => ({ id: uuid(), dia_semana: dia, inicio: i + ":00", fim: f + ":00", atividade: a, disciplina_id: dest === "diss" ? null : dest, para_dissertacao: dest === "diss", created_at: new Date().toISOString() }));
     const sessoes = [[0, 50, d2], [-1, 90, "diss"], [-2, 50, d1], [-3, 120, "diss"], [-4, 60, d3], [-6, 75, d2], [-8, 100, "diss"], [-9, 50, d1], [-10, 120, "diss"], [-12, 60, d3], [-13, 45, d2], [-15, 110, "diss"], [-16, 50, d1], [-18, 90, "diss"], [-20, 60, d3], [-23, 80, "diss"], [-26, 70, d1], [-30, 100, "diss"], [-34, 60, d2], [-38, 90, "diss"], [-44, 75, d1], [-48, 60, "diss"], [-52, 45, d2]]
       .map(([d, m, dest]) => ({ id: uuid(), data: D(d), minutos: m, disciplina_id: dest === "diss" ? null : dest, para_dissertacao: dest === "diss", created_at: new Date().toISOString() }));
+    const paginas = [[0, 12, l1.id, "progresso"], [-1, 22, l4.id, "progresso"], [-2, 18, null, "manual"], [-3, 35, l2.id, "progresso"], [-4, 20, l1.id, "progresso"], [-6, 30, null, "manual"], [-8, 40, l2.id, "progresso"], [-9, 25, l3.id, "progresso"], [-10, 45, null, "manual"], [-12, 30, l3.id, "progresso"], [-15, 50, null, "manual"], [-16, 28, l5.id, "progresso"], [-18, 40, null, "manual"], [-20, 35, null, "manual"], [-23, 60, null, "manual"], [-26, 30, null, "manual"], [-30, 55, null, "manual"], [-34, 40, null, "manual"], [-38, 50, null, "manual"], [-44, 35, null, "manual"], [-48, 45, null, "manual"], [-52, 30, null, "manual"]]
+      .map(([d, n, lid, o]) => ({ id: uuid(), data: D(d), paginas: n, leitura_id: lid, origem: o, nota: lid ? null : "Livro físico de exemplo", created_at: new Date().toISOString() }));
     return {
-      profile: { full_name: "Pessoa de Exemplo", nivel: "mestrado", programa: "Programa de exemplo", creditos_necessarios: 24, meta_horas_semana: 15 },
+      profile: { full_name: "Pessoa de Exemplo", nivel: "mestrado", programa: "Programa de exemplo", creditos_necessarios: 24, meta_horas_semana: 15, meta_paginas_semana: 200 },
       dissertacao: { titulo: "Tema de exemplo da dissertação", orientador: "Prof. Dr. Exemplo", linha: "Linha de pesquisa de exemplo", problema: "Pergunta de pesquisa de exemplo.", hipotese: "Hipótese de exemplo.", objetivo_geral: "Objetivo geral de exemplo.", objetivos_especificos: "1. Objetivo específico de exemplo\n2. Objetivo específico de exemplo", metodologia: "Metodologia de exemplo." },
-      disciplinas, leituras: [l1, l2, l3, l4, l5], citacoes, ideias, notas, tarefas, materiais: [], capitulos, marcos, reunioes, blocos, sessoes,
+      disciplinas, leituras: [l1, l2, l3, l4, l5], citacoes, ideias, notas, tarefas, materiais: [], capitulos, marcos, reunioes, blocos, sessoes, paginas,
     };
   }
 
